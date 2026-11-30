@@ -62,17 +62,23 @@ async function enrich() {
   return {rooms,tenants,tenantsWithRoom,bills,billsFull,payments,paymentsFull,meters,metersFull,roomById,tenantById,billById};
 }
 async function lineWebhook(req,res){
- const secret=await setting("line_channel_secret");if(!secret)return json(res,503,{error:"LINE webhook is not configured"});
+ console.info("[LINE webhook] request received",JSON.stringify({at:new Date().toISOString(),signaturePresent:Boolean(req.headers["x-line-signature"])}));
+ const secret=await setting("line_channel_secret");if(!secret){console.error("[LINE webhook] rejected: channel secret is not configured");return json(res,503,{error:"LINE webhook is not configured"});}
  let raw="";for await(const chunk of req)raw+=chunk;const signature=String(req.headers["x-line-signature"]||"");
  const expected=crypto.createHmac("sha256",secret).update(raw).digest("base64");
- const a=Buffer.from(signature),b=Buffer.from(expected);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return json(res,401,{error:"Invalid LINE signature"});
- let payload;try{payload=JSON.parse(raw)}catch{return json(res,400,{error:"Invalid JSON"})}
- for(const event of payload.events||[]){const userId=event.source?.userId;if(!userId)continue;
+ const a=Buffer.from(signature),b=Buffer.from(expected);if(a.length!==b.length||!crypto.timingSafeEqual(a,b)){console.error("[LINE webhook] rejected: invalid signature");return json(res,401,{error:"Invalid LINE signature"});}
+ let payload;try{payload=JSON.parse(raw)}catch{console.error("[LINE webhook] rejected: invalid JSON");return json(res,400,{error:"Invalid JSON"});}
+ const events=Array.isArray(payload.events)?payload.events:[];
+ console.info("[LINE webhook] signature valid",JSON.stringify({eventCount:events.length,eventTypes:events.map(event=>String(event.type||"unknown"))}));
+ for(const event of events){const userId=event.source?.userId;if(!userId){console.info("[LINE webhook] event skipped: no userId",String(event.type||"unknown"));continue;}
   if(event.type==="follow"||event.type==="message"){
-   {const profile=await fetch("https://api.line.me/v2/bot/profile/"+encodeURIComponent(userId),{headers:{Authorization:"Bearer "+await setting("line_channel_token")}}).then(r=>r.ok?r.json():null).catch(()=>null);const existing=await get("line_pending_users",userId);await save("line_pending_users",userId,{...(existing||{}),line_user_id:userId,display_name:profile?.displayName||existing?.display_name||"",picture_url:profile?.pictureUrl||existing?.picture_url||"",first_seen:existing?.first_seen||new Date().toISOString(),last_event:event.type,last_seen:new Date().toISOString()});
+   const token=await setting("line_channel_token");
+   const profile=token?await fetch("https://api.line.me/v2/bot/profile/"+encodeURIComponent(userId),{headers:{Authorization:"Bearer "+token}}).then(r=>r.ok?r.json():null).catch(error=>{console.error("[LINE webhook] profile lookup failed",error.message);return null;}):null;
+   const existing=await get("line_pending_users",userId);
+   await save("line_pending_users",userId,{...(existing||{}),line_user_id:userId,display_name:profile?.displayName||existing?.display_name||"",picture_url:profile?.pictureUrl||existing?.picture_url||"",first_seen:existing?.first_seen||new Date().toISOString(),last_event:event.type,last_seen:new Date().toISOString()});
+   console.info("[LINE webhook] user saved",JSON.stringify({eventType:event.type,profileAvailable:Boolean(profile)}));
   }
-  }
-  if(event.type==="unfollow"){await remove("line_pending_users",userId);const tenants=await docs("tenants");for(const tenant of tenants.filter(t=>t.line_user_id===userId))await save("tenants",tenant.id,{...tenant,line_user_id:""});}
+  if(event.type==="unfollow"){await remove("line_pending_users",userId);const tenants=await docs("tenants");for(const tenant of tenants.filter(t=>t.line_user_id===userId))await save("tenants",tenant.id,{...tenant,line_user_id:""});console.info("[LINE webhook] unfollow processed");}
  }
  return json(res,200,{ok:true});
 }
