@@ -83,3 +83,15 @@ button{white-space:normal;overflow-wrap:anywhere}
 
 /* LINE unlinked-account popup */
 .line-open-link-modal{width:100%;margin:0;background:#06a65a;color:#fff}.line-open-link-modal:hover{background:#078b4d}.line-link-modal{max-width:440px}.line-link-modal .modal-head{align-items:flex-start}.line-link-modal .modal-head p{margin:4px 0 0;font-size:12px}.line-link-modal select{width:100%;margin-top:7px}body.dark .line-open-link-modal{background:#078b4d;color:#fff}
+
+/* Expand/collapse LINE account cards */
+.line-account-accordion{display:block;padding:0;overflow:hidden}
+.line-account-accordion>summary{list-style:none;cursor:pointer;padding:16px;user-select:none}
+.line-account-accordion>summary::-webkit-details-marker{display:none}
+.line-account-accordion>summary:hover{background:#faf7f2}
+.line-expand-icon{margin-left:auto;font-size:20px;color:#8b7967;transition:transform .18s}
+.line-account-accordion[open] .line-expand-icon{transform:rotate(180deg)}
+.line-account-details{padding:0 16px 15px;border-top:1px solid #eee8e1}
+.line-account-details .line-link-action{margin-top:12px}
+body.dark .line-account-accordion>summary:hover{background:#302720}
+body.dark .line-account-details{border-color:#494039}
