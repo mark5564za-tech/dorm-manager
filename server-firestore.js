@@ -61,6 +61,13 @@ async function enrich() {
   const metersFull=meters.map(m=>({...m,room_no:roomById.get(Number(m.room_id))?.room_no||null}));
   return {rooms,tenants,tenantsWithRoom,bills,billsFull,payments,paymentsFull,meters,metersFull,roomById,tenantById,billById};
 }
+async function writeLineWebhookAudit({eventType,userId,displayName="",profileAvailable=false,action="received",linkedTenantCount=0}){
+ try{
+  const at=new Date().toISOString();
+  const id=at.replace(/[^0-9]/g,"")+"_"+crypto.randomBytes(4).toString("hex");
+  await save("line_webhook_audit",id,{id,at,event_type:String(eventType||"unknown"),user_key:userId?hash(String(userId)):"",display_name:String(displayName||""),profile_available:Boolean(profileAvailable),action:String(action),linked_tenant_count:Number(linkedTenantCount)||0});
+ }catch(error){console.error("[LINE webhook] audit write failed",error.message);}
+}
 async function lineWebhook(req,res){
  console.info("[LINE webhook] request received",JSON.stringify({at:new Date().toISOString(),signaturePresent:Boolean(req.headers["x-line-signature"])}));
  const secret=await setting("line_channel_secret");if(!secret){console.error("[LINE webhook] rejected: channel secret is not configured");return json(res,503,{error:"LINE webhook is not configured"});}
@@ -75,10 +82,20 @@ async function lineWebhook(req,res){
    const token=await setting("line_channel_token");
    const profile=token?await fetch("https://api.line.me/v2/bot/profile/"+encodeURIComponent(userId),{headers:{Authorization:"Bearer "+token}}).then(r=>r.ok?r.json():null).catch(error=>{console.error("[LINE webhook] profile lookup failed",error.message);return null;}):null;
    const existing=await get("line_pending_users",userId);
-   await save("line_pending_users",userId,{...(existing||{}),line_user_id:userId,display_name:profile?.displayName||existing?.display_name||"",picture_url:profile?.pictureUrl||existing?.picture_url||"",first_seen:existing?.first_seen||new Date().toISOString(),last_event:event.type,last_seen:new Date().toISOString()});
-   console.info("[LINE webhook] user saved",JSON.stringify({eventType:event.type,profileAvailable:Boolean(profile),profileNameMatchesBpattawee:String(profile?.displayName||"").trim().toLowerCase()==="bpattawee",recordPreviouslyExisted:Boolean(existing)}));
+   const displayName=profile?.displayName||existing?.display_name||"";
+   await save("line_pending_users",userId,{...(existing||{}),line_user_id:userId,display_name:displayName,picture_url:profile?.pictureUrl||existing?.picture_url||"",first_seen:existing?.first_seen||new Date().toISOString(),last_event:event.type,last_seen:new Date().toISOString()});
+   await writeLineWebhookAudit({eventType:event.type,userId,displayName,profileAvailable:Boolean(profile),action:"saved"});
+   console.info("[LINE webhook] user saved",JSON.stringify({eventType:event.type,profileAvailable:Boolean(profile),profileNameMatchesBpattawee:String(displayName).trim().toLowerCase()==="bpattawee",recordPreviouslyExisted:Boolean(existing)}));
   }
-  if(event.type==="unfollow"){await remove("line_pending_users",userId);const tenants=await docs("tenants");for(const tenant of tenants.filter(t=>t.line_user_id===userId))await save("tenants",tenant.id,{...tenant,line_user_id:""});console.info("[LINE webhook] unfollow processed");}
+  if(event.type==="unfollow"){
+   const existing=await get("line_pending_users",userId);
+   const tenants=await docs("tenants");
+   const linked=tenants.filter(t=>t.line_user_id===userId);
+   await writeLineWebhookAudit({eventType:event.type,userId,displayName:existing?.display_name||"",profileAvailable:Boolean(existing?.display_name),action:"removed",linkedTenantCount:linked.length});
+   await remove("line_pending_users",userId);
+   for(const tenant of linked)await save("tenants",tenant.id,{...tenant,line_user_id:""});
+   console.info("[LINE webhook] unfollow processed",JSON.stringify({recordPreviouslyExisted:Boolean(existing),profileNameAvailable:Boolean(existing?.display_name),linkedTenantCount:linked.length}));
+  }
  }
  return json(res,200,{ok:true});
 }
