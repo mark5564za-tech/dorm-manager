@@ -199,7 +199,21 @@ async function openLineLinkModal(userId,displayName){
  document.body.appendChild(modal);
 }
 function closeLineLinkModal(){const modal=document.getElementById("lineLinkModal");if(modal)modal.remove()}
-async function linkLineUser(userId){const select=document.getElementById("lineLinkTenantSelect")||$("#lineTenant_"+CSS.escape(userId));if(!select)return;if(!select.value){alert("กรุณาเลือกห้องและผู้เช่าก่อนเชื่อมบัญชี");select.focus();return}const r=await send("/api/line/link-user","POST",{line_user_id:userId,tenant_id:Number(select.value)});if(!r.ok){alert(r.error||"เชื่อมบัญชี LINE ไม่สำเร็จ");return}closeLineLinkModal();alert("เชื่อมบัญชี LINE กับผู้เช่าเรียบร้อยแล้ว");await settings();}
+async function linkLineUser(userId){
+ const select=document.getElementById("lineLinkTenantSelect")||$("#lineTenant_"+CSS.escape(userId));
+ if(!select)return;
+ if(!select.value){alert("กรุณาเลือกห้องและผู้เช่าก่อนเชื่อมบัญชี");select.focus();return}
+ const option=select.options[select.selectedIndex];
+ const previous=option?.dataset.currentLine||"";
+ if(previous&&previous!==userId&&!confirm("ห้องนี้เชื่อมกับ LINE บัญชีอื่นอยู่ ต้องการเปลี่ยนมาใช้บัญชีนี้หรือไม่?"))return;
+ const button=document.querySelector("#lineLinkModal .modal-actions button:last-child");
+ if(button){button.disabled=true;button.textContent="กำลังเชื่อม...";}
+ try{
+  const r=await send("/api/line/link-user","POST",{line_user_id:userId,tenant_id:Number(select.value),replace_existing:previous&&previous!==userId});
+  if(!r||!r.ok){alert(r?.error||"เชื่อมบัญชี LINE ไม่สำเร็จ");if(button){button.disabled=false;button.textContent="ยืนยันการเชื่อม";}return}
+  closeLineLinkModal();alert("เชื่อมบัญชี LINE กับผู้เช่าเรียบร้อยแล้ว");await settings();
+ }catch(error){console.error("LINE link failed",error);alert("เชื่อมบัญชี LINE ไม่สำเร็จ: "+(error.message||error));if(button){button.disabled=false;button.textContent="ยืนยันการเชื่อม";}}
+}
 async function unlinkLineTenant(tenantId,userId,roomNo){if(!confirm("ยกเลิกการเชื่อม LINE กับห้อง "+roomNo+" ใช่หรือไม่?\n\nห้องอื่นที่ใช้บัญชี LINE นี้จะยังเชื่อมต่ออยู่"))return;const r=await send("/api/line/unlink-user","POST",{tenant_id:Number(tenantId),line_user_id:userId});if(!r.ok){alert(r.error||"ยกเลิกการเชื่อมต่อไม่สำเร็จ");return}alert("ยกเลิกการเชื่อมต่อห้อง "+roomNo+" แล้ว");await settings();}
 async function saveLine(){
  const r=await send("/api/settings","POST",{line_channel_token:$("#lineToken").value,line_public_url:$("#publicUrl").value,line_channel_secret:$("#lineSecret").value});
