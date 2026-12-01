@@ -55,7 +55,7 @@ async function enrich() {
   const roomById=new Map(rooms.map(x=>[Number(x.id),x]));
   const tenantById=new Map(tenants.map(x=>[Number(x.id),x]));
   const billById=new Map(bills.map(x=>[Number(x.id),x]));
-  const tenantsWithRoom=tenants.map(t=>({...t,room_no:roomById.get(Number(t.room_id))?.room_no||null}));
+  const tenantsWithRoom=tenants.map(t=>({...t,room_no:roomById.get(Number(t.room_id))?.room_no||null,rent:Number(t.rent??roomById.get(Number(t.room_id))?.rent??0)}));
   const billsFull=bills.map(b=>{const t=tenantById.get(Number(b.tenant_id));return {...b,name:t?.name||"",room_no:roomById.get(Number(t?.room_id))?.room_no||null};});
   const paymentsFull=payments.map(p=>{const b=billById.get(Number(p.bill_id));const t=tenantById.get(Number(b?.tenant_id));return {...p,bill_month:b?.bill_month||"",name:t?.name||"",room_no:roomById.get(Number(t?.room_id))?.room_no||null};});
   const metersFull=meters.map(m=>({...m,room_no:roomById.get(Number(m.room_id))?.room_no||null}));
@@ -133,20 +133,20 @@ async function api(req,res,url) {
     const x=await body(req);if(!String(x.name||"").trim())return json(res,400,{error:"กรุณาระบุชื่อผู้เช่า"});
     const roomId=x.room_id?Number(x.room_id):null;
     if(roomId){const r=await get("rooms",roomId);if(!r)return json(res,400,{error:"ไม่พบห้องที่เลือก"});if(d.tenants.some(t=>Number(t.room_id)===roomId))return json(res,409,{error:"ห้องนี้มีผู้เช่าแล้ว"});}
-    const id=await add("tenants",{room_id:roomId,name:String(x.name).trim(),phone:x.phone||"",id_card:x.id_card||"",move_in:x.move_in||today(),deposit:Number(x.deposit||0),water_billing_type:x.water_billing_type==="flat"?"flat":"metered",note:x.note||"",line_user_id:x.line_user_id||""});
+    const id=await add("tenants",{room_id:roomId,name:String(x.name).trim(),phone:x.phone||"",id_card:x.id_card||"",move_in:x.move_in||today(),deposit:Number(x.deposit||0),water_billing_type:x.water_billing_type==="flat"?"flat":"metered",rent:Number(x.rent??0),note:x.note||"",line_user_id:x.line_user_id||""});
     if(roomId){const r=await get("rooms",roomId);if(r)await save("rooms",r.id,{...r,status:ROOM_STATUS.OCCUPIED});}return json(res,201,{id});
   }
   if(method==="PUT"&&p.startsWith("/api/tenants/")){
     const id=p.split("/").pop(),x=await body(req),old=await get("tenants",id);if(!old)return json(res,404,{error:"ไม่พบผู้เช่า"});
     const roomId=x.room_id?Number(x.room_id):null;if(!String(x.name||"").trim())return json(res,400,{error:"กรุณาระบุชื่อผู้เช่า"});
     if(roomId){const r=await get("rooms",roomId);if(!r)return json(res,400,{error:"ไม่พบห้องที่เลือก"});if(d.tenants.some(t=>Number(t.room_id)===roomId&&Number(t.id)!==Number(id)))return json(res,409,{error:"ห้องนี้มีผู้เช่าแล้ว"});}
-    await save("tenants",id,{...old,room_id:roomId,name:String(x.name).trim(),phone:x.phone||"",id_card:x.id_card||"",move_in:x.move_in||null,deposit:Number(x.deposit||0),water_billing_type:x.water_billing_type==="flat"?"flat":"metered",note:x.note||"",line_user_id:x.line_user_id||""});
+    await save("tenants",id,{...old,room_id:roomId,name:String(x.name).trim(),phone:x.phone||"",id_card:x.id_card||"",move_in:x.move_in||null,deposit:Number(x.deposit||0),water_billing_type:x.water_billing_type==="flat"?"flat":"metered",rent:Number(x.rent??old.rent??0),note:x.note||"",line_user_id:x.line_user_id||""});
     if(old.room_id&&Number(old.room_id)!==Number(roomId))await syncRoomStatus(old.room_id);if(roomId)await syncRoomStatus(roomId);return json(res,200,{ok:true});
   }
   if(method==="DELETE"&&p.startsWith("/api/tenants/")){const id=p.split("/").pop(),t=await get("tenants",id);if(!t)return json(res,404,{error:"ไม่พบผู้เช่า"});if(d.bills.some(b=>Number(b.tenant_id)===Number(id)))return json(res,409,{error:"ผู้เช่ารายนี้มีประวัติบิลอยู่ กรุณาเก็บประวัติไว้และแก้ไขข้อมูลผู้เช่าแทนการลบ"});await remove("tenants",id);if(t.room_id)await syncRoomStatus(t.room_id);return json(res,200,{ok:true});}
   if(method==="POST"&&p==="/api/bills"){
     const x=await body(req),t=await get("tenants",Number(x.tenant_id));if(!t)return json(res,400,{error:"ไม่พบผู้เช่า"});
-    const billMonth=String(x.bill_month||month()),rent=Number(x.rent??0),electricity=Number(x.electricity??0),water_billing_type=t.water_billing_type==="flat"?"flat":"metered",water=water_billing_type==="flat"?100:Number(x.water??0),other=Number(x.other??0),rubbish_fee=30,amounts=[rent,electricity,water,other];if(!validMonth(billMonth)||!validMoneyValues(amounts))return json(res,400,{error:"เดือนบิลหรือจำนวนเงินไม่ถูกต้อง"});if(d.bills.some(b=>Number(b.tenant_id)===Number(t.id)&&String(b.bill_month)===billMonth))return json(res,409,{error:"ผู้เช่ารายนี้มีบิลของเดือนนี้แล้ว"});const total=amounts.reduce((sum,v)=>sum+v,0)+rubbish_fee;
+    const tenantRoom=d.roomById.get(Number(t.room_id)),billMonth=String(x.bill_month||month()),rent=Number(t.rent??tenantRoom?.rent??x.rent??0),electricity=Number(x.electricity??0),water_billing_type=t.water_billing_type==="flat"?"flat":"metered",water=water_billing_type==="flat"?100:Number(x.water??0),other=Number(x.other??0),rubbish_fee=30,amounts=[rent,electricity,water,other];if(!validMonth(billMonth)||!validMoneyValues(amounts))return json(res,400,{error:"เดือนบิลหรือจำนวนเงินไม่ถูกต้อง"});if(d.bills.some(b=>Number(b.tenant_id)===Number(t.id)&&String(b.bill_month)===billMonth))return json(res,409,{error:"ผู้เช่ารายนี้มีบิลของเดือนนี้แล้ว"});const total=amounts.reduce((sum,v)=>sum+v,0)+rubbish_fee;
     const public_token=crypto.randomBytes(24).toString("hex");const id=await add("bills",{tenant_id:Number(t.id),bill_month:billMonth,rent,electricity,water,water_billing_type,other,rubbish_fee,total,due_date:x.due_date||"",status:"\u0e04\u0e49\u0e32\u0e07\u0e0a\u0e33\u0e23\u0e30",paid_at:null,note:x.note||"",public_token});const configuredUrl=String(await setting("line_public_url")||"").trim().replace(/\/+$/,"");const host=req.headers.host||"localhost:"+PORT;const protocol=(req.headers["x-forwarded-proto"]||"http").toString().split(",")[0].trim();const base=configuredUrl||protocol+"://"+host;const link=base+"/bill/"+id+"/"+public_token;return json(res,201,{id,total,link});
   }
   if(method==="POST"&&p.startsWith("/api/bills/")&&p.endsWith("/pay")){
